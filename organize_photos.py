@@ -34,6 +34,15 @@ EXIF_DATE_TAGS = [
 ]
 
 
+def is_subpath(path: Path, parent: Path) -> bool:
+    """Return True if path is inside parent or equal to it."""
+    try:
+        path.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
 def get_exif_date(image_path: Path) -> tuple[int, int] | None:
     """Extract (year, month) from EXIF data. Returns None if not available."""
     try:
@@ -107,14 +116,29 @@ def organize_photos(source_dir: Path, dest_dir: Path, dry_run: bool = False, cop
 
     action = "Copy" if copy else "Move"
 
-    media_files = [
-        f for f in source_dir.rglob("*")
-        if f.is_file() and f.suffix.lower() in PHOTO_EXTENSIONS.union(VIDEO_EXTENSIONS)
-    ]
+    if copy and source_dir == dest_dir:
+        print("Error: --copy with an in-place destination would reprocess copied files.")
+        print("Provide a separate destination directory when using --copy.")
+        return
+
+    media_files = []
+    for f in source_dir.rglob("*"):
+        if not f.is_file():
+            continue
+        if f.suffix.lower() not in PHOTO_EXTENSIONS.union(VIDEO_EXTENSIONS):
+            continue
+        if dest_dir != source_dir and is_subpath(f, dest_dir):
+            continue
+        media_files.append(f)
 
     if not media_files:
         print("No supported media files found.")
         return
+
+    if any(f.suffix.lower() in VIDEO_EXTENSIONS for f in media_files) and not HACHOIR_AVAILABLE:
+        print("Warning: hachoir is not installed, so video creation dates cannot be read.")
+        print("Install with: pip install hachoir")
+        print("")
 
     print(f"Found {len(media_files)} media file(s). Processing...\n")
 
@@ -126,7 +150,6 @@ def organize_photos(source_dir: Path, dest_dir: Path, dry_run: bool = False, cop
                 dest = get_video_destination(photo, dest_dir, year, month)
             else:
                 dest = dest_dir / "no-date" / photo.name
-                no_date += 1
         else:
             date = get_exif_date(photo)
 
@@ -135,12 +158,14 @@ def organize_photos(source_dir: Path, dest_dir: Path, dry_run: bool = False, cop
                 dest = get_destination(photo, dest_dir, year, month)
             else:
                 dest = dest_dir / "no-date" / photo.name
-                no_date += 1
 
         # Skip if already in correct location
         if photo.resolve() == dest.resolve():
             skipped += 1
             continue
+
+        if date is None:
+            no_date += 1
 
         dest = find_unique_path(dest)
 
